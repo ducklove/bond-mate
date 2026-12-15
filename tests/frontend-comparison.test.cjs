@@ -76,3 +76,11 @@ test('catalog separates government maturities from policy rates and keeps FX pre
   assert.equal(catalog.find((s) => s.key === 'fx:USD_KRW').unit, '원');
   assert.equal(catalog.find((s) => s.key === 'fx:USD_IDX').unit, 'pt');
 });
+
+test('government spread uses matching dates and retains fractional and negative bp', () => {
+  const rates = vm.runInNewContext(readFileSync(path.join(__dirname, '../static/js/views-rates.js'), 'utf8') + '\nBMRates');
+  const ten = [['a', 4], ['b', 3.125], ['c', 2], ['d', 0], ['e', null], ['f', 1]];
+  const two = [['b', 3], ['c', 2.3], ['d', 0], ['e', 1], ['f', null]];
+  assert.deepEqual(plain(rates.spreadPoints(ten, two)), [['b', 12.5], ['c', -30], ['d', 0]]);
+  assert.deepEqual(plain(rates.spreadPoints(ten, [])), []);
+});

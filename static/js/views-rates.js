@@ -150,6 +150,69 @@ const BMRates = (function () {
   }
 
   /* ── 국채 ───────────────────────────────────────────────────────────── */
+  function spreadPoints(ten, two) {
+    const short = new Map(two);
+    return ten.filter(([date, value]) => Number.isFinite(value) && Number.isFinite(short.get(date)))
+      .map(([date, value]) => [date, Math.round((value - short.get(date)) * 10000) / 100]);
+  }
+
+  function spreadLabel(bp) {
+    return (bp > 0 ? '+' : '') + Number(bp.toFixed(2)) + 'bp';
+  }
+
+  function bindSpread(root, snapshot, countries) {
+    const panel = root.querySelector('#gvSpread');
+    const box = panel.querySelector('[data-role="box"]');
+    const title = panel.querySelector('[data-role="title"]');
+    const sub = panel.querySelector('[data-role="sub"]');
+    const chips = root.querySelector('#gvSpreadCountries');
+    let country = countries.includes('KR') ? 'KR' : countries[0];
+    let range = '5y';
+    let points;
+
+    function draw() {
+      if (!points) return;
+      BMChart.line(box, {
+        series: [{ key: country, label: snapshot.countries[country].name + ' 10년−2년',
+          color: countryColor(country), points: BMStore.withinRange(points, range) }],
+        yFormat: spreadLabel, yZero: true, height: 250,
+      });
+    }
+
+    function select(code) {
+      country = code;
+      chips.querySelectorAll('button').forEach((chip) =>
+        chip.setAttribute('aria-pressed', String(chip.dataset.spread === code)));
+      title.textContent = snapshot.countries[code].name;
+      points = spreadPoints(BMStore.ratesSeries(code + '10Y'), BMStore.ratesSeries(code + '2Y'));
+      if (points.length) {
+        const [date, bp] = points[points.length - 1];
+        title.textContent += ' ' + spreadLabel(bp);
+        sub.textContent = date + ' · ' + (bp < 0 ? '장단기 역전' : bp > 0 ? '장기금리 우위' : '금리 동일');
+      } else {
+        sub.textContent = '두 만기의 공통 관측일이 없습니다.';
+      }
+      draw();
+    }
+
+    chips.addEventListener('click', (event) => {
+      const chip = event.target.closest('[data-spread]');
+      if (chip && points) select(chip.dataset.spread);
+    });
+    panel.addEventListener('click', (event) => {
+      const chip = event.target.closest('[data-range]');
+      if (!chip) return;
+      range = chip.dataset.range;
+      panel.querySelectorAll('[data-range]').forEach((button) =>
+        button.setAttribute('aria-pressed', String(button === chip)));
+      draw();
+    });
+    BMViews.onResize(draw);
+    BMStore.loadHistory('rates').then(() => {
+      if (root.contains(panel)) select(country);
+    }, () => { title.textContent = '금리 데이터를 불러오지 못했습니다.'; });
+  }
+
   function renderGovernment(root, snapshot) {
     const curves = snapshot.curves || {};
     const countries = Object.keys(snapshot.countries || {}).filter((c) => (curves[c] || []).length);
@@ -158,6 +221,17 @@ const BMRates = (function () {
     const historyCountries = countries.filter((code) => (curves[code] || [])
       .some((p) => p.maturity > 0 && snapshot.rates?.[p.series_id]?.value != null));
     if (!historyCountries.includes(historyCountry)) historyCountry = historyCountries[0];
+
+    const spreadCountries = countries.filter((code) =>
+      ['10Y', '2Y'].every((tenor) => Number.isFinite(snapshot.rates?.[code + tenor]?.value)));
+    const spreadSection = spreadCountries.length ? BMViews.sectionHtml(
+      '장단기 금리차', '10년물 − 2년물 · 같은 날 관측한 금리 기준 · 1bp = 0.01%p',
+      BMViews.historyPanelHtml('gvSpread', '불러오는 중…'),
+      '<span class="chip-row" id="gvSpreadCountries">' + spreadCountries.map((code) =>
+        '<button type="button" class="chip" data-spread="' + code + '">' +
+        escapeHtml(snapshot.countries[code].name) + '</button>'
+      ).join('') + '</span>'
+    ) : '';
 
     const curveSection = BMViews.sectionHtml(
         '수익률 곡선 비교',
@@ -184,9 +258,10 @@ const BMRates = (function () {
             (code === historyCountry) + '">' + escapeHtml((snapshot.countries[code].flag || '') + ' ' + snapshot.countries[code].name) + '</button>'
           ).join('') + '</div></div><div class="tenor-groups" id="gvTiles">' +
           tilesHtml(snapshot, historyCountry) + '</div>')
-      ) + curveSection +
+      ) + spreadSection + curveSection +
       BMViews.embedNoteHtml('government');
 
+    if (spreadCountries.length) bindSpread(root, snapshot, spreadCountries);
     const chosen = new Set(selected);
     const curveBox = root.querySelector('#gvCurve');
     const legendBox = root.querySelector('#gvLegend');
@@ -340,5 +415,5 @@ const BMRates = (function () {
     BMViews.bindComparisonPanel(root, 'plHistory', snapshot, 'rates:' + initial);
   }
 
-  return { renderOverview, renderGovernment, renderPolicy, countryColor };
+  return { renderOverview, renderGovernment, renderPolicy, countryColor, spreadPoints };
 })();

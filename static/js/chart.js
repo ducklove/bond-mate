@@ -129,7 +129,10 @@ const BMChart = (function () {
         if (p[1] > vMax) vMax = p[1];
       });
     });
-    if (opts.yZero) vMin = Math.min(0, vMin);
+    if (opts.yZero) {
+      vMin = Math.min(0, vMin);
+      vMax = Math.max(0, vMax);
+    }
     const scale = niceScale(vMin, vMax, 4);
     const span = Math.max(1, tMax - tMin);
     // 원화처럼 긴 값도 왼쪽 눈금이 컨테이너 밖으로 밀려나지 않게 한다.
