@@ -166,39 +166,45 @@ const BMRates = (function () {
     const title = panel.querySelector('[data-role="title"]');
     const sub = panel.querySelector('[data-role="sub"]');
     const chips = root.querySelector('#gvSpreadCountries');
-    let country = countries.includes('KR') ? 'KR' : countries[0];
+    const selected = new Set(countries.filter((code) => DEFAULT_CURVE_COUNTRIES.includes(code)));
+    if (!selected.size) selected.add(countries[0]);
     let range = '5y';
-    let points;
+    let series;
+    title.className = 'legend';
+    title.setAttribute('aria-live', 'polite');
+    sub.innerHTML = '<span class="up">■</span> 0bp 미만 · 장단기 역전';
 
     function draw() {
-      if (!points) return;
+      if (!series) return;
+      const active = series.filter((s) => selected.has(s.key))
+        .map((s) => ({ ...s, points: BMStore.withinRange(s.points, range) }));
+      title.innerHTML = active.map((s) => {
+        const last = s.points[s.points.length - 1];
+        return '<span class="legend-item" style="cursor:default"><span class="legend-swatch" style="background:' +
+          s.color + '"></span>' + escapeHtml(s.label) + (last
+          ? ' <strong class="' + (last[1] < 0 ? 'up' : '') + '">' + spreadLabel(last[1]) +
+            '</strong> <span class="legend-date">' + escapeHtml(last[0]) + '</span>'
+          : ' · 공통 관측일 없음') + '</span>';
+      }).join('');
       BMChart.line(box, {
-        series: [{ key: country, label: snapshot.countries[country].name + ' 10년−2년',
-          color: countryColor(country), points: BMStore.withinRange(points, range) }],
-        yFormat: spreadLabel, yZero: true, height: 250,
+        series: active, yFormat: spreadLabel, negativeFill: '#ef334d', sameDate: true, height: 280,
+        label: '장단기 금리차 · 붉은 영역은 0bp 미만',
       });
-    }
-
-    function select(code) {
-      country = code;
-      chips.querySelectorAll('button').forEach((chip) =>
-        chip.setAttribute('aria-pressed', String(chip.dataset.spread === code)));
-      title.textContent = snapshot.countries[code].name;
-      points = spreadPoints(BMStore.ratesSeries(code + '10Y'), BMStore.ratesSeries(code + '2Y'));
-      if (points.length) {
-        const [date, bp] = points[points.length - 1];
-        title.textContent += ' ' + spreadLabel(bp);
-        sub.textContent = date + ' · ' + (bp < 0 ? '장단기 역전' : bp > 0 ? '장기금리 우위' : '금리 동일');
-      } else {
-        sub.textContent = '두 만기의 공통 관측일이 없습니다.';
-      }
-      draw();
     }
 
     chips.addEventListener('click', (event) => {
       const chip = event.target.closest('[data-spread]');
-      if (chip && points) select(chip.dataset.spread);
+      if (!chip) return;
+      const code = chip.dataset.spread;
+      if (selected.has(code)) {
+        if (selected.size === 1) return;
+        selected.delete(code);
+      } else selected.add(code);
+      chip.setAttribute('aria-pressed', String(selected.has(code)));
+      draw();
     });
+    chips.querySelectorAll('button').forEach((chip) =>
+      chip.setAttribute('aria-pressed', String(selected.has(chip.dataset.spread))));
     panel.addEventListener('click', (event) => {
       const chip = event.target.closest('[data-range]');
       if (!chip) return;
@@ -209,7 +215,14 @@ const BMRates = (function () {
     });
     BMViews.onResize(draw);
     BMStore.loadHistory('rates').then(() => {
-      if (root.contains(panel)) select(country);
+      if (!root.contains(panel)) return;
+      series = countries.map((code) => ({
+        key: code, label: snapshot.countries[code].name,
+        // 역전 구간의 빨간색과 미국 선을 구분한다.
+        color: code === 'US' ? '#9461e8' : countryColor(code),
+        points: spreadPoints(BMStore.ratesSeries(code + '10Y'), BMStore.ratesSeries(code + '2Y')),
+      }));
+      draw();
     }, () => { title.textContent = '금리 데이터를 불러오지 못했습니다.'; });
   }
 
@@ -225,7 +238,7 @@ const BMRates = (function () {
     const spreadCountries = countries.filter((code) =>
       ['10Y', '2Y'].every((tenor) => Number.isFinite(snapshot.rates?.[code + tenor]?.value)));
     const spreadSection = spreadCountries.length ? BMViews.sectionHtml(
-      '장단기 금리차', '10년물 − 2년물 · 같은 날 관측한 금리 기준 · 1bp = 0.01%p',
+      '장단기 금리차', '10년물 − 2년물 · 같은 날 관측한 금리 기준 · 1bp = 0.01%p · 국가를 눌러 비교하세요',
       BMViews.historyPanelHtml('gvSpread', '불러오는 중…'),
       '<span class="chip-row" id="gvSpreadCountries">' + spreadCountries.map((code) =>
         '<button type="button" class="chip" data-spread="' + code + '">' +

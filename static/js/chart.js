@@ -105,6 +105,20 @@ const BMChart = (function () {
   }
 
   /* ── 시계열 ─────────────────────────────────────────────────────────── */
+  let gradientId = 0;
+
+  // 같은 위치의 두 stop으로 선이 0을 지나는 지점에서 색을 즉시 바꾼다.
+  function zeroFill(svg, zero, color, negative) {
+    const id = 'bm-area-' + (++gradientId);
+    const gradient = el('linearGradient', {
+      id, gradientUnits: 'userSpaceOnUse', x1: 0, x2: 0, y1: zero - 1, y2: zero + 1,
+    });
+    gradient.appendChild(el('stop', { offset: '50%', 'stop-color': color, 'stop-opacity': .12 }));
+    gradient.appendChild(el('stop', { offset: '50%', 'stop-color': negative, 'stop-opacity': .26 }));
+    svg.appendChild(gradient);
+    return 'url(#' + id + ')';
+  }
+
   function line(box, opts) {
     const tip = clear(box);
     const height = opts.height || 240;
@@ -129,7 +143,7 @@ const BMChart = (function () {
         if (p[1] > vMax) vMax = p[1];
       });
     });
-    if (opts.yZero) {
+    if (opts.yZero || opts.negativeFill) {
       vMin = Math.min(0, vMin);
       vMax = Math.max(0, vMax);
     }
@@ -161,19 +175,25 @@ const BMChart = (function () {
       svg.appendChild(text);
     });
 
-    visible.forEach((s, index) => {
+    const lines = visible.map((s, index) => {
       const color = seriesColor(s, index);
+      s._color = color;
       const path = s.points.map((p, i) => (i ? 'L' : 'M') + plot.x(s._t[i]).toFixed(1) + ' ' + plot.y(p[1]).toFixed(1)).join('');
-      if (visible.length === 1 && opts.area !== false) {
-        const base = plot.top + plot.height;
+      if (opts.negativeFill || (visible.length === 1 && opts.area !== false)) {
+        const base = opts.negativeFill ? plot.y(0) : plot.top + plot.height;
         svg.appendChild(el('path', {
-          class: 'c-area', fill: color,
+          class: opts.negativeFill ? 'c-zero-area' : 'c-area',
+          fill: opts.negativeFill ? zeroFill(svg, base, color, opts.negativeFill) : color,
           d: path + `L${plot.x(s._t[s._t.length - 1]).toFixed(1)} ${base}L${plot.x(s._t[0]).toFixed(1)} ${base}Z`,
         }));
       }
-      svg.appendChild(el('path', { class: 'c-line', stroke: color, d: path }));
-      s._color = color;
+      return el('path', { class: 'c-line', stroke: color, d: path });
     });
+    if (opts.negativeFill) {
+      svg.appendChild(el('line', { class: 'c-baseline', stroke: 'var(--text-dim)',
+        x1: plot.left, x2: plot.left + plot.width, y1: plot.y(0), y2: plot.y(0) }));
+    }
+    lines.forEach((path) => svg.appendChild(path));
 
     const cross = el('line', { class: 'c-hover-line', y1: plot.top, y2: plot.top + plot.height, opacity: 0 });
     svg.appendChild(cross);
@@ -205,10 +225,17 @@ const BMChart = (function () {
       const t = tMin + ((px - plot.left) / plot.width) * span;
       const rows = [];
       let anchorDate = '';
+      const indices = visible.map((s) => nearest(s, t));
+      // 관측 시작일이나 휴장일이 다른 국가도 같은 날짜의 값만 함께 표시한다.
+      const anchorTime = opts.sameDate ? visible.map((s, i) => s._t[indices[i]])
+        .reduce((a, b) => Math.abs(a - t) <= Math.abs(b - t) ? a : b) : null;
       visible.forEach((s, i) => {
-        const index = nearest(s, t);
+        const index = indices[i];
         const point = s.points[index];
-        if (!point) { dots[i].setAttribute('opacity', 0); return; }
+        if (!point || (opts.sameDate && s._t[index] !== anchorTime)) {
+          dots[i].setAttribute('opacity', 0);
+          return;
+        }
         anchorDate = point[0];
         dots[i].setAttribute('cx', plot.x(s._t[index]));
         dots[i].setAttribute('cy', plot.y(point[1]));

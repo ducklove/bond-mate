@@ -84,3 +84,39 @@ test('government spread uses matching dates and retains fractional and negative 
   assert.deepEqual(plain(rates.spreadPoints(ten, two)), [['b', 12.5], ['c', -30], ['d', 0]]);
   assert.deepEqual(plain(rates.spreadPoints(ten, [])), []);
 });
+
+test('spread areas share a zero baseline and tooltip excludes countries without a matching date', () => {
+  function node(tag) {
+    return {
+      tag, children: [], style: {}, classList: { add() {} }, clientWidth: 640,
+      setAttribute(k, v) { this[k] = v; },
+      appendChild(child) { this.children.push(child); },
+      addEventListener(type, fn) { this[type] = fn; },
+      getBoundingClientRect() { return { left: 0, width: 640 }; },
+    };
+  }
+  const chart = vm.runInNewContext(readFileSync(path.join(__dirname, '../static/js/chart.js'), 'utf8') + '\nBMChart',
+    { document: { createElement: node, createElementNS: (_, tag) => node(tag) }, escapeHtml: String, fmtDate: String });
+  const box = node('div');
+  chart.line(box, { negativeFill: 'red', sameDate: true, series: [
+    { key: 'KR', color: 'blue', points: [['2026-01-01', -5], ['2026-01-03', 5]] },
+    { key: 'JP', color: 'green', points: [['2026-01-02', 4], ['2026-01-03', 3]] },
+  ] });
+  const [tip, svg] = box.children;
+  const zero = svg.children.find(n => n.class === 'c-baseline').y1;
+  const areas = svg.children.filter(n => n.class === 'c-zero-area');
+  assert.equal(areas.length, 2);
+  for (const area of areas) {
+    assert.ok(area.d.endsWith(' ' + zero + 'Z'));
+    const gradient = svg.children.find(n => area.fill === 'url(#' + n.id + ')');
+    assert.equal((gradient.y1 + gradient.y2) / 2, zero);
+    assert.equal(gradient.children[1]['stop-color'], 'red');
+    assert.equal(gradient.children[0].offset, gradient.children[1].offset);
+  }
+  const overlay = svg.children.find(n => n.tag === 'rect');
+  overlay.mousemove({ clientX: overlay.x });
+  assert.match(tip.innerHTML, /KR/);
+  assert.doesNotMatch(tip.innerHTML, /JP/);
+  overlay.mousemove({ clientX: overlay.x + overlay.width });
+  assert.match(tip.innerHTML, /KR.*JP/);
+});
